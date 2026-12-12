@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "PyTube"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_OUTPUT = Path.home() / "Downloads" / "PyTube"
 QUALITY_CHOICES = ("2160p", "1440p", "1080p", "720p", "480p", "360p")
 BITRATE_CHOICES = ("128", "192", "256", "320")

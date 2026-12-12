@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
+.venv/
+bin/
 downloads/
 cookies.txt
 *.part

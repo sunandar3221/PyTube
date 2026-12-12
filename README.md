@@ -47,12 +47,67 @@ Keduanya memakai mesin unduh yang sama: `pytube.py` sebagai inti, `pytube_gui.py
 > Setelah instalasi FFmpeg di Windows, buka terminal baru agar PATH diperbarui.
 > PyTube juga mendeteksi otomatis instalasi FFmpeg dari WinGet.
 
-## Instalasi
+## Instalasi Cepat (otomatis)
+
+Skrip installer memeriksa dan memasang **Python 3.9+, pip, yt-dlp, dan FFmpeg**. Di Linux/macOS/Termux, yt-dlp dipasang di virtual environment `.venv` agar tidak bentrok dengan paket sistem.
+
+### Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Skrip memakai **winget** untuk Python dan FFmpeg. Jika winget tidak tersedia, FFmpeg portable diunduh ke folder `bin\`. Setelah selesai:
+
+```powershell
+python pytube.py "URL"
+pytube_gui.bat
+```
+
+### Linux, macOS, dan Android (Termux)
+
+```bash
+chmod +x install.sh
+./install.sh
+```
+
+Setelah selesai, gunakan Python dari virtual environment:
+
+```bash
+./.venv/bin/python pytube.py "URL"
+./.venv/bin/python pytube.py "URL" --audio
+./.venv/bin/python pytube_gui.py
+```
+
+**Android (Termux)** — versi CLI didukung penuh:
+
+```bash
+pkg update && pkg install -y git
+git clone https://github.com/sunandar3221/PyTube.git
+cd PyTube
+./install.sh
+./.venv/bin/python pytube.py "URL" --audio
+```
+
+GUI Tkinter membutuhkan lingkungan X11/desktop, jadi di Android gunakan CLI. Agar hasil unduhan terlihat di penyimpanan Android:
+
+```bash
+termux-setup-storage
+./.venv/bin/python pytube.py "URL" -o /sdcard/Download/PyTube
+```
+
+**macOS** membutuhkan [Homebrew](https://brew.sh); skrip akan memasang Python, FFmpeg, dan Tkinter.
+
+## Instalasi Manual
+
+Jika ingin memasang dependensi sendiri:
 
 ```bash
 cd C:\Users\wellkops\PyTube
 pip install -r requirements.txt
 ```
+
+Pastikan **FFmpeg** sudah terpasang (lihat tabel di atas).
 
 ## Versi GUI
 
@@ -147,11 +202,15 @@ PyTube/
 ├── pytube_gui.py      # antarmuka GUI (Tkinter)
 ├── pytube.bat         # launcher CLI Windows
 ├── pytube_gui.bat     # launcher GUI Windows
+├── install.ps1        # installer otomatis Windows
+├── install.sh         # installer otomatis Linux/macOS/Termux
 ├── requirements.txt   # dependensi Python
 ├── docs/
 │   └── gui.png        # tangkapan layar GUI
 └── README.md
 ```
+
+Folder `.venv/` (virtual environment) dan `bin/` (FFmpeg portable) dibuat otomatis oleh installer dan tidak ikut di-commit.
 
 ## Troubleshooting
 
