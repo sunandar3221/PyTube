@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 APP_NAME = "PyTube"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 DEFAULT_OUTPUT = Path.home() / "Downloads" / "PyTube"
 QUALITY_CHOICES = ("2160p", "1440p", "1080p", "720p", "480p", "360p")
 BITRATE_CHOICES = ("128", "192", "256", "320")
@@ -354,14 +354,66 @@ def print_formats(info: dict) -> None:
 # --------------------------------------------------------------------------
 # Format & options
 # --------------------------------------------------------------------------
+def detect_js_runtimes() -> dict[str, dict[str, str]]:
+    """Deteksi runtime JavaScript untuk tantangan EJS YouTube di yt-dlp."""
+    runtimes: dict[str, dict[str, str]] = {}
+    home = Path.home()
+    candidates: dict[str, list[Path]] = {
+        "deno": [
+            home / ".deno" / "bin" / ("deno.exe" if os.name == "nt" else "deno"),
+        ],
+        "node": [
+            Path(r"C:\Program Files\nodejs\node.exe"),
+            Path(r"C:\Program Files (x86)\nodejs\node.exe"),
+        ],
+        "bun": [
+            home / ".bun" / "bin" / ("bun.exe" if os.name == "nt" else "bun"),
+        ],
+        "quickjs": [],
+    }
+    for name, paths in candidates.items():
+        found = shutil.which(name)
+        if not found:
+            for candidate in paths:
+                if candidate.is_file():
+                    found = str(candidate)
+                    break
+        runtimes[name] = {"path": found} if found else {}
+    return runtimes
+
+
+def base_ytdlp_options(
+    ffmpeg_dir: str,
+    cookies: str | None = None,
+    proxy: str | None = None,
+) -> dict:
+    """Opsi dasar yt-dlp agar format YouTube modern terbaca lengkap."""
+    options: dict = {
+        "ffmpeg_location": ffmpeg_dir,
+        "js_runtimes": detect_js_runtimes(),
+        "remote_components": ["ejs:github"],
+    }
+    if cookies:
+        options["cookiefile"] = cookies
+    if proxy:
+        options["proxy"] = proxy
+    return options
+
+
 def video_format_selector(height: int) -> str:
     """Prioritaskan MP4/H.264+AAC agar kompatibel, lalu fallback apa pun."""
     return (
         f"bv*[height<={height}][vcodec^=avc1]+ba[acodec^=mp4a]/"
         f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/"
         f"bv*[height<={height}]+ba/"
-        f"b[height<={height}]/b"
+        f"b[height<={height}]/"
+        f"bv*+ba/b/bv*/ba/best"
     )
+
+
+def audio_format_selector() -> str:
+    """Pilih stream audio terbaik dengan fallback luas."""
+    return "ba/ba*/b/best"
 
 
 def make_options(args, outdir: Path, ffmpeg_dir: str, is_playlist: bool) -> dict:
@@ -374,6 +426,7 @@ def make_options(args, outdir: Path, ffmpeg_dir: str, is_playlist: bool) -> dict
     )
 
     options: dict = {
+        **base_ytdlp_options(ffmpeg_dir, args.cookies, args.proxy),
         "outtmpl": str(outdir / template),
         "noplaylist": not args.playlist,
         "windowsfilenames": True,
@@ -386,20 +439,15 @@ def make_options(args, outdir: Path, ffmpeg_dir: str, is_playlist: bool) -> dict
         "retries": 10,
         "fragment_retries": 10,
         "concurrent_fragment_downloads": 4,
-        "ffmpeg_location": ffmpeg_dir,
         "progress_hooks": [reporter.progress],
         "postprocessor_hooks": [reporter.postprocess],
     }
     if args.force:
         options["overwrites"] = True
-    if args.cookies:
-        options["cookiefile"] = args.cookies
-    if args.proxy:
-        options["proxy"] = args.proxy
 
     postprocessors: list[dict] = []
     if args.audio:
-        options["format"] = "bestaudio/best"
+        options["format"] = audio_format_selector()
         postprocessors.append(
             {
                 "key": "FFmpegExtractAudio",
@@ -446,6 +494,70 @@ def collect_paths(info: dict) -> list[Path]:
 # --------------------------------------------------------------------------
 # Error handling
 # --------------------------------------------------------------------------
+def is_format_unavailable(exc: Exception) -> bool:
+    low = str(exc).lower()
+    return any(
+        needle in low
+        for needle in (
+            "requested format is not available",
+            "no video formats found",
+            "only images are available",
+        )
+    )
+
+
+def _with_player_client(options: dict, clients: list[str]) -> dict:
+    updated = dict(options)
+    extractor_args = dict(options.get("extractor_args") or {})
+    youtube_args = dict(extractor_args.get("youtube") or {})
+    youtube_args["player_client"] = clients
+    extractor_args["youtube"] = youtube_args
+    updated["extractor_args"] = extractor_args
+    return updated
+
+
+def extract_with_fallback(
+    options: dict,
+    url: str,
+    download: bool,
+    audio: bool = False,
+):
+    """Jalankan yt-dlp, lalu coba player_client/format cadangan bila format gagal."""
+    from yt_dlp import YoutubeDL
+
+    try:
+        with YoutubeDL(options) as ydl:
+            return ydl.extract_info(url, download=download)
+    except Exception as exc:  # noqa: BLE001
+        if not is_format_unavailable(exc):
+            raise
+        last_exc = exc
+
+    attempts: list[dict] = []
+    if "cookiefile" not in options:
+        attempts.append(_with_player_client(options, ["android_vr", "tv", "web"]))
+        attempts.append(_with_player_client(options, ["ios", "android", "mweb"]))
+    else:
+        attempts.append(_with_player_client(options, ["tv", "web_safari", "web"]))
+
+    broad_format = audio_format_selector() if audio else "bv*+ba/b/bv*/ba/best"
+    if options.get("format") != broad_format:
+        broad_opts = dict(options)
+        broad_opts["format"] = broad_format
+        attempts.append(broad_opts)
+
+    for attempt in attempts:
+        try:
+            with YoutubeDL(attempt) as ydl:
+                return ydl.extract_info(url, download=download)
+        except Exception as exc:  # noqa: BLE001
+            if not is_format_unavailable(exc):
+                raise
+            last_exc = exc
+
+    raise last_exc
+
+
 def friendly_error(exc: Exception) -> str:
     msg = str(exc).strip()
     low = msg.lower()
@@ -476,6 +588,12 @@ def friendly_error(exc: Exception) -> str:
         return "Terlalu banyak permintaan (HTTP 429). Tunggu beberapa menit lalu coba lagi."
     if "timed out" in low or "connection" in low or "network" in low:
         return "Masalah koneksi internet. Periksa jaringan lalu coba lagi."
+    if is_format_unavailable(exc):
+        return (
+            "Format yang diminta tidak tersedia untuk video ini.\n"
+            "  Coba perbarui yt-dlp (pip install -U yt-dlp), pastikan Node.js atau Deno\n"
+            "  terpasang, cek --list-formats, atau gunakan --cookies cookies.txt."
+        )
     if "is not a valid url" in low:
         return "URL tidak valid."
     return msg or exc.__class__.__name__
@@ -692,17 +810,14 @@ def run(args) -> int:
         return 1
 
     prefetch: dict = {
+        **base_ytdlp_options(ffmpeg_dir, args.cookies, args.proxy),
         "quiet": True,
         "no_warnings": True,
         "noplaylist": not args.playlist,
         "skip_download": True,
         "extract_flat": "in_playlist" if args.playlist else False,
-        "ffmpeg_location": ffmpeg_dir,
+        "ignore_no_formats_error": True,
     }
-    if args.cookies:
-        prefetch["cookiefile"] = args.cookies
-    if args.proxy:
-        prefetch["proxy"] = args.proxy
 
     print()
     print(dim("  Mengambil informasi video..."))
@@ -741,8 +856,9 @@ def run(args) -> int:
     options = make_options(args, outdir, ffmpeg_dir, is_playlist)
 
     try:
-        with YoutubeDL(options) as ydl:
-            result = ydl.extract_info(args.url, download=True)
+        result = extract_with_fallback(
+            options, args.url, download=True, audio=args.audio
+        )
     except KeyboardInterrupt:
         print()
         print(yellow("  Dibatalkan oleh pengguna."))

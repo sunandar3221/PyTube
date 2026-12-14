@@ -698,15 +698,14 @@ class PyTubeGUI:
             import yt_dlp
 
             prefetch: dict = {
+                **pytube.base_ytdlp_options(ffmpeg_dir, cookies),
                 "quiet": True,
                 "no_warnings": True,
                 "noplaylist": not playlist,
                 "skip_download": True,
                 "extract_flat": "in_playlist" if playlist else False,
-                "ffmpeg_location": ffmpeg_dir,
+                "ignore_no_formats_error": True,
             }
-            if cookies:
-                prefetch["cookiefile"] = cookies
 
             with yt_dlp.YoutubeDL(prefetch) as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -788,6 +787,7 @@ class PyTubeGUI:
                 else "%(title)s.%(ext)s"
             )
             options: dict = {
+                **pytube.base_ytdlp_options(ffmpeg_dir, cookies),
                 "outtmpl": str(outdir / template),
                 "noplaylist": not playlist,
                 "windowsfilenames": True,
@@ -799,16 +799,13 @@ class PyTubeGUI:
                 "retries": 10,
                 "fragment_retries": 10,
                 "concurrent_fragment_downloads": 4,
-                "ffmpeg_location": ffmpeg_dir,
                 "progress_hooks": [progress_hook],
                 "postprocessor_hooks": [postprocess_hook],
             }
-            if cookies:
-                options["cookiefile"] = cookies
 
             postprocessors: list[dict] = []
             if audio:
-                options["format"] = "bestaudio/best"
+                options["format"] = pytube.audio_format_selector()
                 postprocessors.append(
                     {
                         "key": "FFmpegExtractAudio",
@@ -829,8 +826,9 @@ class PyTubeGUI:
             if postprocessors:
                 options["postprocessors"] = postprocessors
 
-            with yt_dlp.YoutubeDL(options) as ydl:
-                result = ydl.extract_info(url, download=True)
+            result = pytube.extract_with_fallback(
+                options, url, download=True, audio=audio
+            )
 
             if self.cancel.is_set():
                 self.queue.put(("cancelled", None))
